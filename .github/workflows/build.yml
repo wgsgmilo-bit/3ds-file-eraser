@@ -1,0 +1,71 @@
+name: build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # devkitPro's apt repo blocks datacenter IPs, so use the official image.
+      # makerom 0.18.4 is used because 0.19.0 needs a newer glibc.
+      - name: build inside the devkitARM image
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/work" -w /work \
+            -e DEVKITPRO=/opt/devkitpro \
+            -e DEVKITARM=/opt/devkitpro/devkitARM \
+            devkitpro/devkitarm:latest bash -ec '
+            apt-get update -qq
+            apt-get install -y -qq make python3-pip
+            pip install --break-system-packages pillow qrcode
+            curl -sSL -o /tmp/makerom.zip https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.18.4/makerom-v0.18.4-ubuntu_x86_64.zip
+            unzip -o -q /tmp/makerom.zip -d /opt/makerom
+            chmod +x /opt/makerom/makerom
+            git clone --depth 1 https://github.com/carstene1ns/3ds-bannertool /tmp/bt
+            cmake -S /tmp/bt -B /tmp/bt/build -DCMAKE_BUILD_TYPE=Release > /dev/null
+            cmake --build /tmp/bt/build -j2
+            export PATH=/opt/devkitpro/devkitARM/bin:/opt/devkitpro/tools/bin:/opt/makerom:/tmp/bt/build:$PATH
+            python3 tools/gen_gfx.py
+            make
+            ls -la FileEraser3DS.cia FileEraser3DS.3dsx
+          '
+          sudo chown -R "$USER":"$USER" .
+
+      - name: attach builds to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: 3DS File Eraser 1.0
+          body: |
+            **Do not delete important files. It can mess up your Nintendo 3DS.**
+
+            A small file browser for the SD card. You can delete one file or one empty folder at a time.
+
+            What it does:
+            1. Shows a warning at start. Press A to agree, or B to quit.
+            2. Shows the files and folders on `sdmc:/`.
+            3. A opens a folder, or asks to delete a file. Y deletes it. B cancels.
+            4. Red rows are system items: `Nintendo 3DS`, `luma`, `boot9strap`, `Nintendo DSiWare` and `*.firm` files. The app warns you again before it deletes one.
+
+            What it does not do:
+            - It cannot change the 3DS system memory (NAND). It reads the SD card only.
+            - It has no bin. A deleted file is gone.
+
+            Install:
+            1. Open FBI, then Remote Install -> Scan QR Code.
+            2. Scan the QR code in the README, or type:
+               https://github.com/wgsgmilo-bit/3ds-file-eraser/releases/latest/download/FileEraser3DS.cia
+
+            The build is unsigned. Use a CFW that allows unsigned titles, such as Luma3DS.
+
+            Package version 1.0.
+          fail_on_unmatched_files: true
+          files: |
+            FileEraser3DS.cia
+            FileEraser3DS.3dsx
